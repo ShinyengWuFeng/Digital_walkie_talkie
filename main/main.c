@@ -16,13 +16,14 @@
 #include "opus.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "secret.h"
 
 static const char *TAG = "WALKIE_OPUS_OTA";
 
 // --- Wi-Fi & OTA Configuration (Triggered only when BOOT GPIO 0 is pressed) ---
-#define WIFI_SSID        "Mitsu"
-#define WIFI_PASS        "CoconutDog@"
-#define OTA_FIRMWARE_URL "http://192.168.0.88:8080/build/Digital_walkie_talkie.bin"
+#define WIFI_SSID        "Wifi_username"
+#define WIFI_PASS        "Password"
+#define OTA_FIRMWARE_URL "http://192.168.0.xx:8080/build/Digital_walkie_talkie.bin" //use ip in ipconfig in cmd
 
 // --- Pin Definitions ---
 #define PIN_OTA_BTN      GPIO_NUM_0   // Onboard BOOT button (Toggles Wi-Fi OTA mode)
