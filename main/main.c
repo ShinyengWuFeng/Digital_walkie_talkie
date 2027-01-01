@@ -20,15 +20,10 @@
 
 static const char *TAG = "WALKIE_OPUS_OTA";
 
-// --- Wi-Fi & OTA Configuration (Triggered only when BOOT GPIO 0 is pressed) ---
-//#define WIFI_SSID        "Wifi_username"
-//#define WIFI_PASS        "Password"
-//#define OTA_FIRMWARE_URL "http://192.168.0.xx:8080/build/Digital_walkie_talkie.bin" //use ip in ipconfig in cmd
-
 // --- Pin Definitions ---
 #define PIN_OTA_BTN      GPIO_NUM_0   // Onboard BOOT button (Toggles Wi-Fi OTA mode)
 #define PIN_STATUS_LED   GPIO_NUM_2   // Single Onboard Blue LED (TX=Solid ON, RX=3s Blink, Idle=OFF, OTA=500ms Blink)
-#define PIN_PTT_BTN      GPIO_NUM_13  // External Push-to-Talk switch (Board Pin 28)
+#define PIN_PTT_BTN      GPIO_NUM_13  // External Push-to-Talk switch
 #define PIN_AMP_SD       GPIO_NUM_16  // MAX98357A Shutdown (HIGH=ON, LOW=MUTE)
 
 // Shared I2S Bus (DMM-4026 Mic + MAX98357A Speaker)
@@ -325,7 +320,7 @@ static void sx1262_transmit_packet(const uint8_t *buf, size_t len) {
     }
 }
 
-// Paste sx1262_get_rssi right here, between sx1262_transmit_packet and Section 2:
+//Read signal strength (RSSI) of the received LoRa packet in dBm
 static int8_t sx1262_get_rssi(void) {
     sx1262_wait_busy();
     gpio_set_level(PIN_SX_NSS, 0);
@@ -334,7 +329,7 @@ static int8_t sx1262_get_rssi(void) {
     spi_transaction_t t = { .length = 40, .tx_buffer = tx, .rx_buffer = rx };
     spi_device_polling_transmit(sx_spi, &t);
     gpio_set_level(PIN_SX_NSS, 1);
-    return -(int8_t)(rx[3] / 2); // Returns RSSI in dBm (e.g., -45 dBm)
+    return -(int8_t)(rx[2] / 2); // Returns RSSI in dBm (e.g., -45 dBm)
 }
 
 // ============================================================================
@@ -398,7 +393,7 @@ static void walkie_opus_task(void *arg) {
     opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(2));
     opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
     opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(10)); // Helps Opus handle minor RF drops smoothly
-    opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1)); // <-- Enable In-Band Forward Error Correction (FEC) for robustness against packet loss
+    opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1)); 
     OpusDecoder *dec = opus_decoder_create(SAMPLE_RATE, 1, &opus_err);
     if (opus_err != OPUS_OK || dec == NULL) {
         ESP_LOGE(TAG, "Opus decoder init failed: %d", opus_err);
@@ -431,7 +426,7 @@ static void walkie_opus_task(void *arg) {
     sx1262_set_rx_mode();
     gpio_set_level(PIN_AMP_SD, 1);
     gpio_set_level(PIN_STATUS_LED, 0);
-    ESP_LOGI(TAG, "Opus SILK Walkie-Talkie Active (915 MHz, 50 kbps). Hold GPIO13 to talk.");
+    ESP_LOGI(TAG, "Opus SILK Walkie-Talkie Active (906.5 MHz, LoRa SF6, 500 kHz BW). Hold GPIO13 to talk.");
 
     while (1) {
         if (ota_mode_active) {
@@ -483,7 +478,7 @@ static void walkie_opus_task(void *arg) {
                 dc_prev_in = 0;
                 dc_prev_out = 0;
                 lp_prev = 0;
-                gate_hold_frames = 8; // keep gate open for 320ms
+                gate_hold_frames = 8; // Keep gate open for 320ms  (8 frames × 40 ms = 320 ms)
                 gpio_set_level(PIN_AMP_SD, 0);
                 gpio_set_level(PIN_STATUS_LED, 1);
 
@@ -639,6 +634,7 @@ static void walkie_opus_task(void *arg) {
 
                             if (!is_receiving) {
                                 is_receiving = true;
+                                ESP_LOGI(TAG, "RX started (RSSI: %d dBm)", sx1262_get_rssi());
                                 rx_led_state = 1;
                                 gpio_set_level(PIN_STATUS_LED, rx_led_state);
                                 last_rx_blink_tick = now;
