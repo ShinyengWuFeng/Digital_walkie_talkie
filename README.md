@@ -37,7 +37,7 @@ A half-duplex digital walkie-talkie built on the **ESP32** using **LoRa (SX1262 
 | **I2S Data Out (Speaker)** | `GPIO 17` | MAX98357A `DIN` |
 | **Amp Shutdown (SD)** | `GPIO 16` | MAX98357A `SD` (`HIGH` = Active, `LOW` = Mute) |
 
-### LoRa Transceiver (DX-LR30 / SX1262)
+### LoRa Transceiver (DX-LR30 900M22S/ SX1262)
 
 | Function | ESP32 GPIO | SX1262 Pin |
 | :--- | :--- | :--- |
