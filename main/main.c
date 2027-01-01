@@ -16,7 +16,7 @@
 #include "opus.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
-#include "secret.h"
+#include "secrets.h"
 
 static const char *TAG = "WALKIE_OPUS_OTA";
 
@@ -51,8 +51,8 @@ static const char *TAG = "WALKIE_OPUS_OTA";
 // --- Opus SILK & Radio Parameters ---
 #define SAMPLE_RATE      16000        // 16 kHz wideband (uses Opus SILK mode)
 #define FRAME_SAMPLES    640          // 40 ms frame at 16 kHz (640 * 2 bytes = 1280 B PCM)
-#define OPUS_BITRATE     12000        // 18 kbps CBR -> 90 bytes per 40 ms frame
-#define RADIO_PKT_SIZE   70           // 1 byte length + 90 bytes Opus payload
+#define OPUS_BITRATE     12000        // 12 kbps CBR -> 60 bytes per 40 ms frame
+#define RADIO_PKT_SIZE   70           // 1 byte length + up to 69 bytes Opus payload
 
 static spi_device_handle_t sx_spi;
 static i2s_chan_handle_t tx_chan;
@@ -74,8 +74,9 @@ static volatile bool channel_change_req = false; // Flag handled safely by walki
 
 
 // ============================================================================
-// 1. SX1262 GFSK Driver (915 MHz, 75 kbps, 50-Byte Fixed Payload)
+// 1. SX1262 LoRa Driver (915 MHz ISM, SF6, 500 kHz BW, 70-Byte Fixed Payload)
 // ============================================================================
+
 
 static void sx1262_wait_busy(void) {
     int wait_us = 60000;
@@ -178,7 +179,7 @@ static void sx1262_init_gfsk_915_50k(void) {
     uint8_t stdby = 0x00;
     sx1262_write_cmd(0x80, &stdby, 1);
 
-    // 2. Clear startup errors & Enable DIO3 TCXO at 1.8V (0x02)
+    // 2. Clear startup errors (Module uses passive XTAL, so DIO3 TCXO control is disabled)
     uint8_t clr_err[2] = { 0x00, 0x00 };
     sx1262_write_cmd(0x07, clr_err, 2);
    //uint8_t tcxo_cfg[4] = { 0x02, 0x00, 0x01, 0x40 };
@@ -190,7 +191,7 @@ static void sx1262_init_gfsk_915_50k(void) {
     uint8_t reg_mode = 0x01;
     sx1262_write_cmd(0x96, &reg_mode, 1);
     
-    // 4. SetPacketType = LoRa (0x01) instead of GFSK (0x00)
+    // 4. SetPacketType = LoRa (0x01)
     uint8_t pkt_type = 0x01;
     sx1262_write_cmd(0x8A, &pkt_type, 1);
 
@@ -209,7 +210,7 @@ static void sx1262_init_gfsk_915_50k(void) {
     sx1262_write_cmd(0x86, CHANNEL_FREQS[current_channel], 4);
 
     // 8. LoRa Modulation: SF6 (0x06), BW 500 kHz (0x06), CR 4/5 (0x01), LowDataRateOpt OFF (0x00)
-    // ~19.6 ms airtime for 61-byte packet -> 20+ ms margin inside 40 ms frame window
+    // ~21 ms airtime for 70-byte packet -> ~19 ms margin inside 40 ms frame window
     uint8_t mod_params[4] = { 0x06, 0x06, 0x01, 0x00 };
     sx1262_write_cmd(0x8B, mod_params, 4);
 
@@ -233,7 +234,7 @@ static void sx1262_init_gfsk_915_50k(void) {
     uint8_t ocp_val = 0x38;
     sx1262_write_reg(0x08E7, &ocp_val, 1);
 
-    uint8_t tx_params[2] = { 0x16, 0x04 }; // +22 dBm
+    uint8_t tx_params[2] = { 0x16, 0x04 }; // +22 dBm, 200 us ramp time
     sx1262_write_cmd(0x8E, tx_params, 2);
 
     // 12. Map TxDone & RxDone to DIO1
@@ -303,7 +304,7 @@ static void sx1262_transmit_packet(const uint8_t *buf, size_t len) {
     uint8_t tx_timeout[3] = { 0x00, 0x00, 0x00 };
     sx1262_write_cmd(0x83, tx_timeout, 3);
 
-    // Poll DIO1 every 200 us instead of vTaskDelay(1) (which wastes 10 ms!)
+    // Poll DIO1 every 200 us instead of vTaskDelay(1) (which wastes 10 ms per tick)
     int wait_us = 60000;
     while (gpio_get_level(PIN_SX_DIO1) == 0 && wait_us > 0) {
         esp_rom_delay_us(200);
@@ -343,7 +344,7 @@ static int8_t sx1262_get_rssi(void) {
 static void i2s_audio_init(void) {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.dma_desc_num = 6;
-    chan_cfg.dma_frame_num = FRAME_SAMPLES; // Now 960 samples (60 ms)
+    chan_cfg.dma_frame_num = FRAME_SAMPLES; // 640 samples (40 ms) per DMA buffer
     chan_cfg.auto_clear = true;
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &tx_chan, &rx_chan));
 
@@ -397,7 +398,7 @@ static void walkie_opus_task(void *arg) {
     opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(2));
     opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
     opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(10)); // Helps Opus handle minor RF drops smoothly
-    opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1)); // <-- Add this line here
+    opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1)); // <-- Enable In-Band Forward Error Correction (FEC) for robustness against packet loss
     OpusDecoder *dec = opus_decoder_create(SAMPLE_RATE, 1, &opus_err);
     if (opus_err != OPUS_OK || dec == NULL) {
         ESP_LOGE(TAG, "Opus decoder init failed: %d", opus_err);
@@ -415,15 +416,12 @@ static void walkie_opus_task(void *arg) {
     int32_t dc_prev_out = 0;
     int32_t lp_prev = 0;
     int gate_hold_frames = 0;
-    const int32_t NOISE_GATE_THRESHOLD = 1200; // Raise to 400-500 if background noise still passes; lower to 150 if quiet words cut off
-
+    const int32_t NOISE_GATE_THRESHOLD = 1200; // Raise if background noise still passes; lower if quiet words cut off
+    
     // Active RX & Jitter Buffer State
     bool is_receiving = false;
     int rx_led_state = 0;
-    //int rx_pkt_count = 0;
     TickType_t last_rx_tick = 0;
-    //int64_t last_rx_us = 0;
-    //int64_t last_scan_us = 0; // Tracks channel hopping during idle listening
     TickType_t last_rx_blink_tick = 0;
     const TickType_t rx_hold_ticks = pdMS_TO_TICKS(280);
     const TickType_t rx_blink_period = pdMS_TO_TICKS(3000);
@@ -494,7 +492,7 @@ static void walkie_opus_task(void *arg) {
                     i2s_channel_read(rx_chan, i2s_buf, FRAME_SAMPLES * 2 * sizeof(int32_t), &bytes_io, 0);
                 }
 
-                // Zero pcm_buf so warm-up packets transmit pure silence, not leftover garbage!
+                // Zero pcm_buf so 3 warm-up packets (120 ms) transmit pure silence to prime receiver jitter buffer
                 memset(pcm_buf, 0, FRAME_SAMPLES * sizeof(opus_int16));
                 for (int w = 0; w < 3; w++) {
                     memset(opus_pkt, 0, RADIO_PKT_SIZE);
@@ -511,7 +509,7 @@ static void walkie_opus_task(void *arg) {
                 int32_t peak_level = 0;
 
                 for (int i = 0; i < FRAME_SAMPLES; i++) {
-                    // Shift by 14 instead of 17 (+12 dB boost for the DMM-4026 MEMS mic)
+                    // Right-shift by 14 for +12 dB digital preamp boost on the DMM-4026 MEMS mic
                     int32_t raw = (i2s_buf[i * 2] >> 14);
 
                     // 1. High-pass filter (~150 Hz)
@@ -600,10 +598,10 @@ static void walkie_opus_task(void *arg) {
                 gpio_set_level(PIN_AMP_SD, 1);
                 gpio_set_level(PIN_STATUS_LED, 0);
 
-                // 4. Play a crisp 40 ms local confirmation pop/chirp on your own speaker
+                // 4. Play a crisp 40 ms local 2000 Hz confirmation chirp on your own speaker
                 generate_roger_beep(pcm_buf, FRAME_SAMPLES, 6000);
                 for (int i = 0; i < FRAME_SAMPLES; i++) {
-                    // Use every 2nd sample index (i * 2) to double pitch to 2000 Hz for a crisp local pop
+                    // Use every 2nd sample index (i * 2) to double pitch from 1000 Hz to 2000 Hz
                     int32_t sample32 = ((int32_t)pcm_buf[(i * 2) % FRAME_SAMPLES]) << 16;
                     i2s_buf[i * 2]     = sample32;
                     i2s_buf[i * 2 + 1] = sample32;
@@ -657,7 +655,7 @@ static void walkie_opus_task(void *arg) {
                             }
 
                             for (int i = 0; i < decoded_samples; i++) {
-                                int32_t boosted = ((int32_t)pcm_buf[i] * 3) >> 1;
+                                int32_t boosted = ((int32_t)pcm_buf[i] * 3) >> 1; // 1.5x speaker boost
                                 if (boosted > 32767) boosted = 32767;
                                 if (boosted < -32768) boosted = -32768;
 
