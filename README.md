@@ -108,3 +108,7 @@ idf.py -p COMx flash monitor
 1. Build your updated firmware (`idf.py build`) to generate `build/Digital_walkie_talkie.bin`.
 2. Host your project directory using a local HTTP server (e.g., `python -m http.server 8080`).
 3. Single-click the **BOOT** button on your ESP32 (`GPIO 0`). The LED will blink every 500 ms while it connects to Wi-Fi, downloads the `.bin` file, blinks 3 times, and reboots into the new firmware.
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
