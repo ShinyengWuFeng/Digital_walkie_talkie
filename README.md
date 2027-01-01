@@ -88,14 +88,15 @@ A half-duplex digital walkie-talkie built on the **ESP32** using **LoRa (SX1262 
 * **libopus** component added to your ESP-IDF project (`components/opus` or via ESP Component Registry).
 
 ### 2. Configure Wi-Fi & OTA Server
-Before building, update the Wi-Fi credentials and local OTA binary URL at the top of `main.c`:
-```c
-#define WIFI_SSID        "Your_WiFi_SSID"
-#define WIFI_PASS        "Your_WiFi_Password"
-#define OTA_FIRMWARE_URL "http://0.xx"
-```
-*(Tip: If pushing to a public repository, move these macros into an untracked `secrets.h` header listed in `.gitignore`.)*
 
+1. Copy `main/secrets.example.h` and rename the copy to `main/secrets.h`.
+2. Open `main/secrets.h` and enter your actual Wi-Fi credentials and local OTA server IP:
+   ```c
+   #define WIFI_SSID        "Your_WiFi_SSID"
+   #define WIFI_PASS        "Your_WiFi_Password"
+   #define OTA_FIRMWARE_URL "http://0.xx"
+   ```
+*(Note: `main/secrets.h` is listed in `.gitignore` so your private credentials will never be committed to Git.)*
 ### 3. Build & Flash
 ```bash
 idf.py set-target esp32
